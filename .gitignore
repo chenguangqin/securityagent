@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.db
+
+# 运行结果（只保留目录）
+eval/runs/*
+!eval/runs/.gitkeep
+
+# AgentCore：本地密钥、账号绑定、构建产物
+.env*.local
+agent/agentcore/aws-targets.json
+agent/agentcore/.cli/
+agent/agentcore/.cache/
+agent/agentcore/cdk/node_modules/
+agent/agentcore/cdk/cdk.out/
+agent/agentcore/cdk/dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

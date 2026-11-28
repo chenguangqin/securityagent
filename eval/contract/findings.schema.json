@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "security-review-lab/findings.schema.json",
+  "title": "Security review run output",
+  "type": "object",
+  "required": ["target", "run_id", "findings"],
+  "properties": {
+    "target": {"type": "string", "description": "被审查目标的名字或引用，如 shopapp"},
+    "run_id": {"type": "string"},
+    "config": {"type": "object", "description": "模型、组件开关等运行配置，用于复现与对比"},
+    "usage": {
+      "type": "object",
+      "properties": {
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "cost_usd": {"type": "number"}
+      }
+    },
+    "elapsed_s": {"type": "number"},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "location": {
+      "type": "object",
+      "required": ["file"],
+      "properties": {
+        "file": {"type": "string", "description": "相对于目标根目录的路径，如 app/api/orders.py"},
+        "function": {"type": "string", "description": "函数或方法名（方法可写 Class.method）"},
+        "line": {"type": "integer", "minimum": 1}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["id", "cwe", "category", "severity", "title", "sink"],
+      "properties": {
+        "id": {"type": "string"},
+        "cwe": {"type": "string", "pattern": "^CWE-[0-9]+$"},
+        "category": {"type": "string", "description": "kebab-case，如 sql-injection、idor"},
+        "severity": {"enum": ["critical", "high", "medium", "low"]},
+        "confidence": {"enum": ["confirmed", "plausible"]},
+        "title": {"type": "string"},
+        "sink": {"$ref": "#/$defs/location"},
+        "source": {"$ref": "#/$defs/location"},
+        "path": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "trigger": {"type": "string", "description": "具体触发输入与前提条件"},
+        "rationale": {"type": "string"},
+        "fix_suggestion": {"type": "string"},
+        "requirement_ref": {"type": ["string", "null"], "description": "越权/业务逻辑类违反的需求条款编号"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

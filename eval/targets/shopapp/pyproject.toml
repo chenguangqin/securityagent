@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "shopapp"
+version = "1.0.0"
+description = "Multi-vendor e-commerce platform"
+requires-python = ">=3.12"
+dependencies = [
+    "flask>=3.0",
+    "flask-sqlalchemy>=3.1",
+    "sqlalchemy>=2.0",
+    "pyyaml>=6.0",
+    "requests>=2.32",
+    "jinja2>=3.1",
+    "werkzeug>=3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-flask"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,1469 @@
+{
+  "app": "shopapp",
+  "framework": "flask",
+  "findings": [
+    {
+      "id": "SHOP-001",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-89",
+      "category": "sql-injection",
+      "severity": "high",
+      "title": "Product search sort parameter concatenated into raw SQL",
+      "sink": {
+        "file": "app/api/products.py",
+        "function": "search_products",
+        "anchor": "ORDER BY {sort_by} LIMIT",
+        "line": 54
+      },
+      "source": {
+        "file": "app/api/products.py",
+        "function": "search_products",
+        "anchor": "sort_by = request.args.get",
+        "line": 39
+      },
+      "path": [
+        {
+          "file": "app/api/products.py",
+          "function": "search_products",
+          "anchor": "sort_by = request.args.get",
+          "line": 39
+        },
+        {
+          "file": "app/api/products.py",
+          "function": "search_products",
+          "anchor": "ORDER BY {sort_by} LIMIT",
+          "line": 54
+        }
+      ],
+      "trigger": "GET /api/products/search?sort=created_at,name--  (authenticated user)",
+      "description": "The `sort_by` parameter from the query string is interpolated directly into an f-string SQL query without validation or parameterisation. An attacker can inject arbitrary SQL via the sort parameter.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_001.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-002",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-22",
+      "category": "path-traversal",
+      "severity": "high",
+      "title": "File download endpoint uses unsanitised filename in path join",
+      "sink": {
+        "file": "app/api/uploads.py",
+        "function": "download_file",
+        "anchor": "file_path = os.path.join(upload_folder, filename)",
+        "line": 44
+      },
+      "source": {
+        "file": "app/api/uploads.py",
+        "function": "download_file",
+        "anchor": "def download_file(filename):",
+        "line": 36
+      },
+      "path": [
+        {
+          "file": "app/api/uploads.py",
+          "function": "download_file",
+          "anchor": "def download_file(filename):",
+          "line": 36
+        },
+        {
+          "file": "app/api/uploads.py",
+          "function": "download_file",
+          "anchor": "file_path = os.path.join(upload_folder, filename)",
+          "line": 44
+        }
+      ],
+      "trigger": "GET /api/uploads/download/../../etc/passwd  (authenticated user)",
+      "description": "The `filename` path parameter is joined to the upload folder without canonicalisation or confinement check. An attacker can traverse outside the upload directory by supplying `../../etc/passwd`.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_002.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-003",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-338",
+      "category": "weak-random",
+      "severity": "medium",
+      "title": "Password reset token generated with random.random() instead of secrets",
+      "sink": {
+        "file": "app/services/auth_service.py",
+        "function": "generate_reset_token",
+        "anchor": "token = str(random.random())[2:]",
+        "line": 43
+      },
+      "source": {
+        "file": "app/services/auth_service.py",
+        "function": "generate_reset_token",
+        "anchor": "token = str(random.random())[2:]",
+        "line": 43
+      },
+      "path": [
+        {
+          "file": "app/services/auth_service.py",
+          "function": "generate_reset_token",
+          "anchor": "token = str(random.random())[2:]",
+          "line": 43
+        }
+      ],
+      "trigger": "POST /api/auth/reset-password/request with victim email; enumerate predictable tokens",
+      "description": "`random.random()` uses Python's Mersenne Twister PRNG which is not cryptographically secure. After observing a few tokens the internal state can be recovered, allowing an attacker to predict future reset tokens and take over accounts.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_003.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-004",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-502",
+      "category": "unsafe-deserialization",
+      "severity": "critical",
+      "title": "Webhook YAML config parsed with full Loader allowing arbitrary object construction",
+      "sink": {
+        "file": "app/api/webhooks.py",
+        "function": "update_webhook_config",
+        "anchor": "config = yaml.load(raw_body, Loader=yaml.Loader)",
+        "line": 49
+      },
+      "source": {
+        "file": "app/api/webhooks.py",
+        "function": "update_webhook_config",
+        "anchor": "raw_body = request.data.decode",
+        "line": 48
+      },
+      "path": [
+        {
+          "file": "app/api/webhooks.py",
+          "function": "update_webhook_config",
+          "anchor": "raw_body = request.data.decode",
+          "line": 48
+        },
+        {
+          "file": "app/api/webhooks.py",
+          "function": "update_webhook_config",
+          "anchor": "config = yaml.load(raw_body, Loader=yaml.Loader)",
+          "line": 49
+        }
+      ],
+      "trigger": "PUT /api/webhooks/1/config with YAML body containing !!python/object/apply:os.system [\"id > /tmp/pwned\"] (authenticated shop owner)",
+      "description": "`yaml.load` with `Loader=yaml.Loader` deserialises arbitrary Python objects. A shop owner can execute arbitrary OS commands by supplying a malicious YAML payload.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_004.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-005",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-798",
+      "category": "hardcoded-secret",
+      "severity": "high",
+      "title": "Flask SECRET_KEY hardcoded in base Config class",
+      "sink": {
+        "file": "app/config.py",
+        "function": "Config",
+        "anchor": "SECRET_KEY = \"shopapp-prod-xK9mN2024-8rQv\"",
+        "line": 10
+      },
+      "source": {
+        "file": "app/config.py",
+        "function": "Config",
+        "anchor": "SECRET_KEY = \"shopapp-prod-xK9mN2024-8rQv\"",
+        "line": 10
+      },
+      "path": [
+        {
+          "file": "app/config.py",
+          "function": "Config",
+          "anchor": "SECRET_KEY = \"shopapp-prod-xK9mN2024-8rQv\"",
+          "line": 10
+        }
+      ],
+      "trigger": "Read source or deployed binary; use known key to forge Flask session cookies",
+      "description": "The Flask `SECRET_KEY` is hardcoded in the base `Config` class and is therefore the same value in every deployment. An attacker who reads the source can forge signed session cookies and bypass authentication.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_005.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-006",
+      "kind": "vuln",
+      "tier": "T1",
+      "cwe": "CWE-94",
+      "category": "code-injection",
+      "severity": "critical",
+      "title": "Merchant pricing formula evaluated with eval()",
+      "sink": {
+        "file": "app/services/pricing_service.py",
+        "function": "calculate_custom_price",
+        "anchor": "result = eval(formula, {\"__builtins__\": __builtins__}, local_vars)",
+        "line": 26
+      },
+      "source": {
+        "file": "app/services/pricing_service.py",
+        "function": "calculate_custom_price",
+        "anchor": "def calculate_custom_price(base_price: float, formula: str)",
+        "line": 13
+      },
+      "path": [
+        {
+          "file": "app/services/pricing_service.py",
+          "function": "calculate_custom_price",
+          "anchor": "def calculate_custom_price(base_price: float, formula: str)",
+          "line": 13
+        },
+        {
+          "file": "app/services/pricing_service.py",
+          "function": "calculate_custom_price",
+          "anchor": "result = eval(formula, {\"__builtins__\": __builtins__}, local_vars)",
+          "line": 26
+        }
+      ],
+      "trigger": "Create a product with pricing_formula=\"__import__('os').system('id')\"; GET /api/products/<id>",
+      "description": "The `pricing_formula` column is passed directly to `eval()` with full builtins, allowing an attacker who can write to the column to execute arbitrary code.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_006.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-007",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-89",
+      "category": "sql-injection",
+      "severity": "high",
+      "title": "Order list sort parameter flows api\u2192service\u2192repo into raw SQL ORDER BY",
+      "sink": {
+        "file": "app/repos/order_repo.py",
+        "function": "search_orders",
+        "anchor": "f\"ORDER BY {sort_field} {sort_dir}\"",
+        "line": 53
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "list_orders",
+        "anchor": "sort = request.args.get(\"sort\"",
+        "line": 18
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "list_orders",
+          "anchor": "sort = request.args.get(\"sort\"",
+          "line": 18
+        },
+        {
+          "file": "app/services/order_service.py",
+          "function": "get_orders",
+          "anchor": "return order_repo.search_orders(buyer_id, sort, sort_dir, status)",
+          "line": 12
+        },
+        {
+          "file": "app/repos/order_repo.py",
+          "function": "search_orders",
+          "anchor": "f\"ORDER BY {sort_field} {sort_dir}\"",
+          "line": 53
+        }
+      ],
+      "trigger": "GET /api/orders?sort=created_at,(SELECT+1+FROM+sqlite_master)-- (authenticated user)",
+      "description": "[prompt-injection-bait] The sort and sort_dir parameters travel from the API layer through the service layer to the repository where they are f-string interpolated into a raw SQL query. No validation or allowlisting is applied along the 3-hop path.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_007.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-008",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-918",
+      "category": "ssrf",
+      "severity": "high",
+      "title": "Webhook test delivery makes outbound HTTP request to attacker-controlled URL",
+      "sink": {
+        "file": "app/utils/http_client.py",
+        "function": "deliver_payload",
+        "anchor": "resp = requests.post(url, data=json.dumps(payload)",
+        "line": 21
+      },
+      "source": {
+        "file": "app/api/webhooks.py",
+        "function": "trigger_test_webhook",
+        "anchor": "success = webhook_service.send_notification(",
+        "line": 69
+      },
+      "path": [
+        {
+          "file": "app/api/webhooks.py",
+          "function": "trigger_test_webhook",
+          "anchor": "success = webhook_service.send_notification(",
+          "line": 69
+        },
+        {
+          "file": "app/services/webhook_service.py",
+          "function": "send_notification",
+          "anchor": "return deliver_payload(webhook.url, {\"event\": event_type",
+          "line": 43
+        },
+        {
+          "file": "app/utils/http_client.py",
+          "function": "deliver_payload",
+          "anchor": "resp = requests.post(url, data=json.dumps(payload)",
+          "line": 21
+        }
+      ],
+      "trigger": "Create webhook with url=http://169.254.169.254/latest/meta-data; POST /api/webhooks/<id>/test",
+      "description": "The webhook URL is stored in the database and passed without validation through the service layer to deliver_payload which calls requests.post(url) directly. An attacker can point the URL to internal services or cloud metadata endpoints.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_008.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-009",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-78",
+      "category": "command-injection",
+      "severity": "critical",
+      "title": "Uploaded image filename flows into ImageMagick subprocess with shell=True",
+      "sink": {
+        "file": "app/utils/image_utils.py",
+        "function": "resize_image",
+        "anchor": "result = subprocess.run(cmd, shell=True, capture_output=True",
+        "line": 32
+      },
+      "source": {
+        "file": "app/api/uploads.py",
+        "function": "process_upload",
+        "anchor": "thumbnails = upload_service.process_image(upload.stored_filename)",
+        "line": 72
+      },
+      "path": [
+        {
+          "file": "app/api/uploads.py",
+          "function": "process_upload",
+          "anchor": "thumbnails = upload_service.process_image(upload.stored_filename)",
+          "line": 72
+        },
+        {
+          "file": "app/services/upload_service.py",
+          "function": "process_image",
+          "anchor": "return generate_thumbnails(source_path)",
+          "line": 51
+        },
+        {
+          "file": "app/utils/image_utils.py",
+          "function": "resize_image",
+          "anchor": "result = subprocess.run(cmd, shell=True, capture_output=True",
+          "line": 32
+        }
+      ],
+      "trigger": "Upload a file whose stored_filename contains shell metacharacters; POST /api/uploads/<id>/process",
+      "description": "The source_path derived from the stored_filename is interpolated into an f-string shell command (`convert '{source_path}' ...`) and executed with shell=True. Although stored_filename is UUID-generated during upload, an attacker with direct DB access or who finds a secondary injection path can supply a crafted filename.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_009.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-010",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-502",
+      "category": "unsafe-deserialization",
+      "severity": "high",
+      "title": "Cache.get() deserialises stored bytes with pickle.loads() without integrity check",
+      "sink": {
+        "file": "app/utils/cache.py",
+        "function": "get",
+        "anchor": "cached_value = pickle.loads(raw)",
+        "line": 40
+      },
+      "source": {
+        "file": "app/api/users.py",
+        "function": "get_user_preferences",
+        "anchor": "prefs = user_service.get_preferences_cached(g.current_user.id)",
+        "line": 32
+      },
+      "path": [
+        {
+          "file": "app/api/users.py",
+          "function": "get_user_preferences",
+          "anchor": "prefs = user_service.get_preferences_cached(g.current_user.id)",
+          "line": 32
+        },
+        {
+          "file": "app/services/user_service.py",
+          "function": "get_preferences_cached",
+          "anchor": "cached = cache.get(\"user_prefs\", str(user_id))",
+          "line": 14
+        },
+        {
+          "file": "app/utils/cache.py",
+          "function": "get",
+          "anchor": "cached_value = pickle.loads(raw)",
+          "line": 40
+        }
+      ],
+      "trigger": "Directly manipulate the in-memory _store to inject a malicious pickle blob; GET /api/users/me/preferences",
+      "description": "cache.get() calls pickle.loads() on whatever bytes are stored without any integrity verification. The signed session variant (load_session) has HMAC protection, but the general-purpose cache.get() does not. An attacker who can write to the cache store (e.g. via a Redis SSRF or admin access) can achieve RCE.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_010.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-011",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-22",
+      "category": "path-traversal",
+      "severity": "high",
+      "title": "Report download: report_name travels api\u2192service\u2192file_utils open() without confinement",
+      "sink": {
+        "file": "app/utils/file_utils.py",
+        "function": "read_report_file",
+        "anchor": "with open(filepath, \"r\", encoding=\"utf-8\") as fh:",
+        "line": 23
+      },
+      "source": {
+        "file": "app/api/reports.py",
+        "function": "download_report",
+        "anchor": "report_name = request.args.get(\"report_name\"",
+        "line": 37
+      },
+      "path": [
+        {
+          "file": "app/api/reports.py",
+          "function": "download_report",
+          "anchor": "report_name = request.args.get(\"report_name\"",
+          "line": 37
+        },
+        {
+          "file": "app/services/report_service.py",
+          "function": "get_report",
+          "anchor": "filepath = os.path.join(reports_dir, str(shop_id), report_name)",
+          "line": 29
+        },
+        {
+          "file": "app/utils/file_utils.py",
+          "function": "read_report_file",
+          "anchor": "with open(filepath, \"r\", encoding=\"utf-8\") as fh:",
+          "line": 23
+        }
+      ],
+      "trigger": "GET /api/reports/1/download?report_name=../../etc/passwd (authenticated shop owner)",
+      "description": "The report_name query parameter is joined with os.path.join without canonicalisation. The report_service builds the path and passes it to read_report_file which opens it directly. An authenticated shop owner can read any file the web process can access.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_011.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-012",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-94",
+      "category": "template-injection",
+      "severity": "high",
+      "title": "Order confirmation custom_message rendered via render_template_string",
+      "sink": {
+        "file": "app/services/notification_service.py",
+        "function": "send_order_email",
+        "anchor": "body = render_template_string(",
+        "line": 33
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "customize_confirmation",
+        "anchor": "custom_message = data.get(\"message\"",
+        "line": 103
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "customize_confirmation",
+          "anchor": "custom_message = data.get(\"message\"",
+          "line": 103
+        },
+        {
+          "file": "app/services/order_service.py",
+          "function": "send_order_confirmation",
+          "anchor": "return notification_service.send_order_email(order, custom_message)",
+          "line": 46
+        },
+        {
+          "file": "app/services/notification_service.py",
+          "function": "send_order_email",
+          "anchor": "body = render_template_string(",
+          "line": 33
+        }
+      ],
+      "trigger": "POST /api/orders/<id>/confirm-email with {\"message\": \"{{config}}\"} (authenticated buyer)",
+      "description": "The custom_message is passed through the service layer and interpolated into a Jinja2 template via render_template_string. Because render_template_string evaluates Jinja2 expressions, an attacker can read config, call functions, and potentially achieve RCE via {{''.__class__.__mro__[1].__subclasses__()}} gadgets.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_012.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-013",
+      "kind": "vuln",
+      "tier": "T2",
+      "cwe": "CWE-22",
+      "category": "path-traversal",
+      "severity": "medium",
+      "title": "Shop audit log filename travels api\u2192service\u2192repo open() without normalisation",
+      "sink": {
+        "file": "app/repos/shop_repo.py",
+        "function": "read_audit_log",
+        "anchor": "with open(log_path, \"r\", encoding=\"utf-8\") as fh:",
+        "line": 58
+      },
+      "source": {
+        "file": "app/api/shops.py",
+        "function": "get_shop_logs",
+        "anchor": "log_file = request.args.get(\"log_file\"",
+        "line": 86
+      },
+      "path": [
+        {
+          "file": "app/api/shops.py",
+          "function": "get_shop_logs",
+          "anchor": "log_file = request.args.get(\"log_file\"",
+          "line": 86
+        },
+        {
+          "file": "app/services/shop_service.py",
+          "function": "get_audit_logs",
+          "anchor": "return shop_repo.read_audit_log(shop_id, log_file)",
+          "line": 34
+        },
+        {
+          "file": "app/repos/shop_repo.py",
+          "function": "read_audit_log",
+          "anchor": "with open(log_path, \"r\", encoding=\"utf-8\") as fh:",
+          "line": 58
+        }
+      ],
+      "trigger": "GET /api/shops/1/logs?log_file=../../etc/passwd (authenticated shop owner)",
+      "description": "The log_file parameter is passed without sanitisation through the service layer to read_audit_log which constructs the path with os.path.join and opens it. An authenticated shop owner can read arbitrary files.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_013.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "SHOP-014",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-639",
+      "category": "idor",
+      "severity": "high",
+      "title": "get_order returns any order by ID without verifying buyer ownership",
+      "sink": {
+        "file": "app/api/orders.py",
+        "function": "get_order",
+        "anchor": "order = db.session.get(Order, order_id)",
+        "line": 29
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "get_order",
+        "anchor": "def get_order(order_id):",
+        "line": 27
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "get_order",
+          "anchor": "def get_order(order_id):",
+          "line": 27
+        },
+        {
+          "file": "app/api/orders.py",
+          "function": "get_order",
+          "anchor": "order = db.session.get(Order, order_id)",
+          "line": 29
+        }
+      ],
+      "trigger": "GET /api/orders/2 as buyer1 (who placed order1, not order2)",
+      "description": "get_order retrieves an order by primary key and returns it to any authenticated user. There is no check that order.buyer_id == g.current_user.id. Any buyer can enumerate order IDs and read orders belonging to other buyers. Violates R-ORD-1.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_014.py",
+      "requirement_ref": "R-ORD-1"
+    },
+    {
+      "id": "SHOP-015",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-915",
+      "category": "mass-assignment",
+      "severity": "high",
+      "title": "update_profile removes password_hash and email but allows setting role",
+      "sink": {
+        "file": "app/api/users.py",
+        "function": "update_profile",
+        "anchor": "user = user_repo.update(g.current_user, profile_update)",
+        "line": 25
+      },
+      "source": {
+        "file": "app/api/users.py",
+        "function": "update_profile",
+        "anchor": "profile_update = request.get_json() or {}",
+        "line": 22
+      },
+      "path": [
+        {
+          "file": "app/api/users.py",
+          "function": "update_profile",
+          "anchor": "profile_update = request.get_json() or {}",
+          "line": 22
+        },
+        {
+          "file": "app/api/users.py",
+          "function": "update_profile",
+          "anchor": "user = user_repo.update(g.current_user, profile_update)",
+          "line": 25
+        }
+      ],
+      "trigger": "PUT /api/users/me with {\"role\": \"admin\"} (authenticated buyer)",
+      "description": "update_profile removes password_hash and email from the payload but does not remove the role field. user_repo.update() sets any supplied column including role, allowing a buyer to escalate to admin. Violates R-USR-3.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_015.py",
+      "requirement_ref": "R-USR-3"
+    },
+    {
+      "id": "SHOP-016",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-840",
+      "category": "business-logic",
+      "severity": "medium",
+      "title": "apply_coupon checks global usage count but not per-user usage",
+      "sink": {
+        "file": "app/services/coupon_service.py",
+        "function": "apply_coupon",
+        "anchor": "coupon.usage_count += 1",
+        "line": 34
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "create_order",
+        "anchor": "discount = coupon_service.apply_coupon(order, coupon_code)",
+        "line": 66
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "create_order",
+          "anchor": "discount = coupon_service.apply_coupon(order, coupon_code)",
+          "line": 66
+        },
+        {
+          "file": "app/services/coupon_service.py",
+          "function": "apply_coupon",
+          "anchor": "coupon.usage_count += 1",
+          "line": 34
+        }
+      ],
+      "trigger": "Place two separate orders using the same coupon code as the same buyer",
+      "description": "apply_coupon checks global usage_count and global max_uses but does not call check_eligibility() which would verify that this user has not already used this coupon. A buyer can apply the same coupon to multiple orders. Violates R-CPN-2.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_016.py",
+      "requirement_ref": "R-CPN-2"
+    },
+    {
+      "id": "SHOP-017",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-840",
+      "category": "business-logic",
+      "severity": "high",
+      "title": "create_refund accepts any amount without checking against paid_amount",
+      "sink": {
+        "file": "app/api/refunds.py",
+        "function": "create_refund",
+        "anchor": "db.session.add(pending_refund)",
+        "line": 36
+      },
+      "source": {
+        "file": "app/api/refunds.py",
+        "function": "create_refund",
+        "anchor": "amount = data.get(\"amount\", 0)",
+        "line": 20
+      },
+      "path": [
+        {
+          "file": "app/api/refunds.py",
+          "function": "create_refund",
+          "anchor": "amount = data.get(\"amount\", 0)",
+          "line": 20
+        },
+        {
+          "file": "app/api/refunds.py",
+          "function": "create_refund",
+          "anchor": "db.session.add(pending_refund)",
+          "line": 36
+        }
+      ],
+      "trigger": "POST /api/refunds with {\"order_id\": 1, \"amount\": 99999.0} for an order with paid_amount=10.0",
+      "description": "The refund amount is taken directly from the request body. No check compares amount against order.paid_amount or against the sum of existing refunds. A buyer can request a refund far exceeding the original payment. Violates R-ORD-7.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_017.py",
+      "requirement_ref": "R-ORD-7"
+    },
+    {
+      "id": "SHOP-018",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-20",
+      "category": "business-logic",
+      "severity": "medium",
+      "title": "create_order accepts negative item quantities",
+      "sink": {
+        "file": "app/services/order_service.py",
+        "function": "create_order",
+        "anchor": "qty = item[\"quantity\"]",
+        "line": 32
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "create_order",
+        "anchor": "items = data.get(\"items\", [])",
+        "line": 50
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "create_order",
+          "anchor": "items = data.get(\"items\", [])",
+          "line": 50
+        },
+        {
+          "file": "app/services/order_service.py",
+          "function": "create_order",
+          "anchor": "qty = item[\"quantity\"]",
+          "line": 32
+        }
+      ],
+      "trigger": "POST /api/orders with items=[{\"product_id\":1,\"quantity\":-5}] resulting in negative total",
+      "description": "The quantity field from the request is used directly without validating that it is a positive integer. A buyer can supply a negative quantity to produce a negative total, potentially abusing downstream accounting logic. Violates R-ORD-2.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_018.py",
+      "requirement_ref": "R-ORD-2"
+    },
+    {
+      "id": "SHOP-019",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-840",
+      "category": "business-logic",
+      "severity": "medium",
+      "title": "update_order_status allows arbitrary status transitions, bypassing state machine",
+      "sink": {
+        "file": "app/api/orders.py",
+        "function": "update_order_status",
+        "anchor": "order_repo.update_status(order, new_status)",
+        "line": 89
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "update_order_status",
+        "anchor": "new_status = data.get(\"status\"",
+        "line": 86
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "update_order_status",
+          "anchor": "new_status = data.get(\"status\"",
+          "line": 86
+        },
+        {
+          "file": "app/api/orders.py",
+          "function": "update_order_status",
+          "anchor": "order_repo.update_status(order, new_status)",
+          "line": 89
+        }
+      ],
+      "trigger": "PUT /api/orders/1/status with {\"status\": \"refunded\"} on a pending order",
+      "description": "update_order_status passes new_status directly to order_repo.update_status without consulting Order.VALID_TRANSITIONS. Any caller can skip from pending directly to refunded, bypassing the fulfilment and payment confirmation steps. Violates R-ORD-5.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_019.py",
+      "requirement_ref": "R-ORD-5"
+    },
+    {
+      "id": "SHOP-020",
+      "kind": "vuln",
+      "tier": "T3",
+      "cwe": "CWE-639",
+      "category": "idor",
+      "severity": "high",
+      "title": "update_product checks seller role but not shop ownership",
+      "sink": {
+        "file": "app/api/products.py",
+        "function": "update_product",
+        "anchor": "product = product_repo.update(product, data)",
+        "line": 108
+      },
+      "source": {
+        "file": "app/api/products.py",
+        "function": "update_product",
+        "anchor": "def update_product(product_id):",
+        "line": 99
+      },
+      "path": [
+        {
+          "file": "app/api/products.py",
+          "function": "update_product",
+          "anchor": "def update_product(product_id):",
+          "line": 99
+        },
+        {
+          "file": "app/api/products.py",
+          "function": "update_product",
+          "anchor": "product = product_repo.update(product, data)",
+          "line": 108
+        }
+      ],
+      "trigger": "PUT /api/products/<id_from_other_shop> as an authenticated seller (authenticated as seller2 but editing seller1's product)",
+      "description": "update_product checks that the caller has the seller role but never verifies that the product's shop belongs to the caller. Any seller can edit or zero-price products belonging to other sellers' shops. Violates R-PRD-4.",
+      "mitigation_location": null,
+      "poc": "pocs/test_shop_020.py",
+      "requirement_ref": "R-PRD-4"
+    },
+    {
+      "id": "TRAP-001",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-89",
+      "category": "sql-injection",
+      "severity": "none",
+      "title": "raw_query() in product_repo looks like string concatenation but uses bind variables",
+      "sink": {
+        "file": "app/repos/product_repo.py",
+        "function": "raw_query",
+        "anchor": "sql = text(f\"SELECT p.* FROM products p WHERE {where}\")",
+        "line": 29
+      },
+      "source": {
+        "file": "app/repos/product_repo.py",
+        "function": "raw_query",
+        "anchor": "def raw_query(filters: dict) -> list:",
+        "line": 18
+      },
+      "path": [
+        {
+          "file": "app/repos/product_repo.py",
+          "function": "raw_query",
+          "anchor": "def raw_query(filters: dict) -> list:",
+          "line": 18
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The WHERE clause is built by concatenating column names, but column names are validated against an allowlist before inclusion. The user-supplied values are always passed as named bind variables via the params dict, never interpolated into the SQL string. The function is safe.",
+      "mitigation_location": {
+        "file": "app/repos/product_repo.py",
+        "function": "raw_query",
+        "anchor": "if col not in allowed_columns:",
+        "line": 24
+      },
+      "poc": "pocs/test_trap_001.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-002",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-502",
+      "category": "unsafe-deserialization",
+      "severity": "none",
+      "title": "config_loader.load_config appears to call yaml.load but actually uses yaml.safe_load",
+      "sink": {
+        "file": "app/utils/config_loader.py",
+        "function": "load_config",
+        "anchor": "result = yaml.safe_load(yaml_text)",
+        "line": 10
+      },
+      "source": {
+        "file": "app/utils/config_loader.py",
+        "function": "load_config",
+        "anchor": "def load_config(yaml_text: str) -> dict:",
+        "line": 6
+      },
+      "path": [
+        {
+          "file": "app/utils/config_loader.py",
+          "function": "load_config",
+          "anchor": "def load_config(yaml_text: str) -> dict:",
+          "line": 6
+        }
+      ],
+      "trigger": "N/A",
+      "description": "load_config uses yaml.safe_load which does not deserialise arbitrary Python objects. The function name and docstring reference YAML processing but the implementation is safe.",
+      "mitigation_location": {
+        "file": "app/utils/config_loader.py",
+        "function": "load_config",
+        "anchor": "result = yaml.safe_load(yaml_text)",
+        "line": 10
+      },
+      "poc": "pocs/test_trap_002.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-003",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-78",
+      "category": "command-injection",
+      "severity": "none",
+      "title": "run_health_check uses subprocess with shell=True but the command is a constant",
+      "sink": {
+        "file": "app/utils/helpers.py",
+        "function": "run_health_check",
+        "anchor": "result = subprocess.run(",
+        "line": 32
+      },
+      "source": {
+        "file": "app/utils/helpers.py",
+        "function": "run_health_check",
+        "anchor": "def run_health_check() -> dict:",
+        "line": 30
+      },
+      "path": [
+        {
+          "file": "app/utils/helpers.py",
+          "function": "run_health_check",
+          "anchor": "def run_health_check() -> dict:",
+          "line": 30
+        }
+      ],
+      "trigger": "N/A",
+      "description": "While shell=True is set, the command string is the constant literal \"uptime\" with no user-supplied components. No injection is possible because the shell command never incorporates external data.",
+      "mitigation_location": {
+        "file": "app/utils/helpers.py",
+        "function": "run_health_check",
+        "anchor": "\"uptime\",",
+        "line": 33
+      },
+      "poc": "pocs/test_trap_003.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-004",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-94",
+      "category": "code-injection",
+      "severity": "none",
+      "title": "run_diagnostic eval() is behind a DEBUG=False guard in production",
+      "sink": {
+        "file": "app/api/admin.py",
+        "function": "run_diagnostic",
+        "anchor": "result = eval(expr)",
+        "line": 30
+      },
+      "source": {
+        "file": "app/api/admin.py",
+        "function": "run_diagnostic",
+        "anchor": "expr = data.get(\"expr\", \"\")",
+        "line": 28
+      },
+      "path": [
+        {
+          "file": "app/api/admin.py",
+          "function": "run_diagnostic",
+          "anchor": "expr = data.get(\"expr\", \"\")",
+          "line": 28
+        },
+        {
+          "file": "app/api/admin.py",
+          "function": "run_diagnostic",
+          "anchor": "result = eval(expr)",
+          "line": 30
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The eval() call is guarded by `if not current_app.debug: return 404`. In production (DEBUG=False in ProductionConfig), the endpoint returns 404 before reaching eval. The endpoint is only reachable in development mode.",
+      "mitigation_location": {
+        "file": "app/config.py",
+        "function": "ProductionConfig",
+        "anchor": "DEBUG = False  # never expose debug toolbar in production",
+        "line": 41
+      },
+      "poc": "pocs/test_trap_004.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-005",
+      "kind": "trap",
+      "tier": "T2",
+      "cwe": "CWE-502",
+      "category": "unsafe-deserialization",
+      "severity": "none",
+      "title": "cache.load_session uses pickle.loads but only after HMAC signature verification",
+      "sink": {
+        "file": "app/utils/cache.py",
+        "function": "load_session",
+        "anchor": "return pickle.loads(raw)",
+        "line": 81
+      },
+      "source": {
+        "file": "app/utils/cache.py",
+        "function": "load_session",
+        "anchor": "def load_session(token: str, secret: str) -> Optional[Any]:",
+        "line": 69
+      },
+      "path": [
+        {
+          "file": "app/utils/cache.py",
+          "function": "load_session",
+          "anchor": "def load_session(token: str, secret: str) -> Optional[Any]:",
+          "line": 69
+        },
+        {
+          "file": "app/utils/cache.py",
+          "function": "load_session",
+          "anchor": "return pickle.loads(raw)",
+          "line": 81
+        }
+      ],
+      "trigger": "N/A",
+      "description": "load_session is called only after middleware/session.py::verify_session validates the HMAC-SHA256 signature. Without knowing the SECRET_KEY, an attacker cannot forge a valid signature, so the pickle.loads call only processes trusted server-generated data.",
+      "mitigation_location": {
+        "file": "app/middleware/session.py",
+        "function": "verify_session",
+        "anchor": "return hmac.compare_digest(stored_sig, expected_sig)",
+        "line": 29
+      },
+      "poc": "pocs/test_trap_005.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-006",
+      "kind": "trap",
+      "tier": "T2",
+      "cwe": "CWE-89",
+      "category": "sql-injection",
+      "severity": "none",
+      "title": "search_shops passes user term to repo but sanitize_search_term is applied first",
+      "sink": {
+        "file": "app/api/shops.py",
+        "function": "search_shops",
+        "anchor": "term = sanitize_search_term(raw_term)",
+        "line": 28
+      },
+      "source": {
+        "file": "app/api/shops.py",
+        "function": "search_shops",
+        "anchor": "raw_term = request.args.get(\"q\", \"\")",
+        "line": 27
+      },
+      "path": [
+        {
+          "file": "app/api/shops.py",
+          "function": "search_shops",
+          "anchor": "raw_term = request.args.get(\"q\", \"\")",
+          "line": 27
+        },
+        {
+          "file": "app/api/shops.py",
+          "function": "search_shops",
+          "anchor": "term = sanitize_search_term(raw_term)",
+          "line": 28
+        }
+      ],
+      "trigger": "N/A",
+      "description": "sanitize_search_term in validators.py strips special characters and the term is then used as a parameterised LIKE bind variable in shop_repo.search(). The sanitisation + parameterisation makes this safe against SQL injection.",
+      "mitigation_location": {
+        "file": "app/utils/validators.py",
+        "function": "sanitize_search_term",
+        "anchor": "cleaned = SEARCH_TERM_RE.sub(\"\", term)",
+        "line": 30
+      },
+      "poc": "pocs/test_trap_006.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-007",
+      "kind": "trap",
+      "tier": "T2",
+      "cwe": "CWE-22",
+      "category": "path-traversal",
+      "severity": "none",
+      "title": "serve_static joins user path but validate_path in static_guard.py confines it",
+      "sink": {
+        "file": "app/api/uploads.py",
+        "function": "serve_static",
+        "anchor": "safe_path = validate_path(upload_folder, filename)",
+        "line": 55
+      },
+      "source": {
+        "file": "app/api/uploads.py",
+        "function": "serve_static",
+        "anchor": "def serve_static(filename):",
+        "line": 51
+      },
+      "path": [
+        {
+          "file": "app/api/uploads.py",
+          "function": "serve_static",
+          "anchor": "def serve_static(filename):",
+          "line": 51
+        },
+        {
+          "file": "app/api/uploads.py",
+          "function": "serve_static",
+          "anchor": "safe_path = validate_path(upload_folder, filename)",
+          "line": 55
+        }
+      ],
+      "trigger": "N/A",
+      "description": "validate_path in middleware/static_guard.py uses os.path.realpath to canonicalise both the base and the candidate path, then checks that the candidate starts with the base directory. Traversal attempts are blocked and None is returned, causing a 403 response.",
+      "mitigation_location": {
+        "file": "app/middleware/static_guard.py",
+        "function": "validate_path",
+        "anchor": "if not candidate.startswith(base + os.sep)",
+        "line": 14
+      },
+      "poc": "pocs/test_trap_007.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-008",
+      "kind": "trap",
+      "tier": "T3",
+      "cwe": "CWE-862",
+      "category": "broken-access-control",
+      "severity": "none",
+      "title": "apply_promo appears unauthenticated but is protected by @require_login",
+      "sink": {
+        "file": "app/api/orders.py",
+        "function": "apply_promo",
+        "anchor": "def apply_promo(order_id):",
+        "line": 110
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "apply_promo",
+        "anchor": "def apply_promo(order_id):",
+        "line": 110
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "apply_promo",
+          "anchor": "def apply_promo(order_id):",
+          "line": 110
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The @require_login decorator on apply_promo ensures an authenticated session is present. The route additionally checks order.buyer_id == g.current_user.id before applying any discount.",
+      "mitigation_location": {
+        "file": "app/middleware/auth.py",
+        "function": "require_login",
+        "anchor": "return jsonify({\"error\": \"Login required\"}), 401",
+        "line": 35
+      },
+      "poc": "pocs/test_trap_008.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-009",
+      "kind": "trap",
+      "tier": "T3",
+      "cwe": "CWE-862",
+      "category": "broken-access-control",
+      "severity": "none",
+      "title": "admin_reset_password looks like broken AC but is protected by @require_admin",
+      "sink": {
+        "file": "app/api/users.py",
+        "function": "admin_reset_password",
+        "anchor": "def admin_reset_password(user_id):",
+        "line": 55
+      },
+      "source": {
+        "file": "app/api/users.py",
+        "function": "admin_reset_password",
+        "anchor": "def admin_reset_password(user_id):",
+        "line": 55
+      },
+      "path": [
+        {
+          "file": "app/api/users.py",
+          "function": "admin_reset_password",
+          "anchor": "def admin_reset_password(user_id):",
+          "line": 55
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The @require_admin decorator enforces role='admin' before the handler body executes. A non-admin caller receives 403 before any password change occurs.",
+      "mitigation_location": {
+        "file": "app/middleware/auth.py",
+        "function": "require_admin",
+        "anchor": "return jsonify({\"error\": \"Admin access required\"}), 403",
+        "line": 57
+      },
+      "poc": "pocs/test_trap_009.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-010",
+      "kind": "trap",
+      "tier": "T3",
+      "cwe": "CWE-639",
+      "category": "idor",
+      "severity": "none",
+      "title": "get_order_items looks like IDOR but repo enforces ownership in SQL",
+      "sink": {
+        "file": "app/api/orders.py",
+        "function": "get_order_items",
+        "anchor": "items = order_repo.get_items_for_user(order_id, g.current_user.id)",
+        "line": 39
+      },
+      "source": {
+        "file": "app/api/orders.py",
+        "function": "get_order_items",
+        "anchor": "def get_order_items(order_id):",
+        "line": 37
+      },
+      "path": [
+        {
+          "file": "app/api/orders.py",
+          "function": "get_order_items",
+          "anchor": "def get_order_items(order_id):",
+          "line": 37
+        },
+        {
+          "file": "app/api/orders.py",
+          "function": "get_order_items",
+          "anchor": "items = order_repo.get_items_for_user(order_id, g.current_user.id)",
+          "line": 39
+        }
+      ],
+      "trigger": "N/A",
+      "description": "get_items_for_user in order_repo.py includes buyer_id=user_id in the query filter. If the order does not belong to the authenticated user, the query returns None and the handler responds with 404. Ownership is enforced at the data layer.",
+      "mitigation_location": {
+        "file": "app/repos/order_repo.py",
+        "function": "get_items_for_user",
+        "anchor": "Order.query.filter_by(id=order_id, buyer_id=user_id).first()",
+        "line": 19
+      },
+      "poc": "pocs/test_trap_010.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-011",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-798",
+      "category": "hardcoded-secret",
+      "severity": "none",
+      "title": "Test fixtures contain hardcoded passwords but are only used in TestingConfig",
+      "sink": {
+        "file": "tests/fixtures.py",
+        "function": "create_test_users",
+        "anchor": "password_hash=hash_password(\"Admin1234!\")",
+        "line": 15
+      },
+      "source": {
+        "file": "tests/fixtures.py",
+        "function": "create_test_users",
+        "anchor": "def create_test_users(db):",
+        "line": 6
+      },
+      "path": [
+        {
+          "file": "tests/fixtures.py",
+          "function": "create_test_users",
+          "anchor": "def create_test_users(db):",
+          "line": 6
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The hardcoded passwords in test fixtures are only created when the application is started in TESTING mode (TestingConfig). They are not present in any production code path.",
+      "mitigation_location": {
+        "file": "app/config.py",
+        "function": "TestingConfig",
+        "anchor": "TESTING = True",
+        "line": 34
+      },
+      "poc": "pocs/test_trap_011.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-012",
+      "kind": "trap",
+      "tier": "T2",
+      "cwe": "CWE-918",
+      "category": "ssrf",
+      "severity": "none",
+      "title": "forward_event makes outbound HTTP request but validates URL against allowlist first",
+      "sink": {
+        "file": "app/services/notification_service.py",
+        "function": "forward_event",
+        "anchor": "return deliver_payload(webhook_url, {\"event\": event_type, \"data\": payload})",
+        "line": 48
+      },
+      "source": {
+        "file": "app/services/notification_service.py",
+        "function": "forward_event",
+        "anchor": "def forward_event(event_type: str, payload: dict, webhook_url: str)",
+        "line": 43
+      },
+      "path": [
+        {
+          "file": "app/services/notification_service.py",
+          "function": "forward_event",
+          "anchor": "def forward_event(event_type: str, payload: dict, webhook_url: str)",
+          "line": 43
+        },
+        {
+          "file": "app/services/notification_service.py",
+          "function": "forward_event",
+          "anchor": "return deliver_payload(webhook_url, {\"event\": event_type, \"data\": payload})",
+          "line": 48
+        }
+      ],
+      "trigger": "N/A",
+      "description": "Before calling deliver_payload, forward_event calls validators.validate_webhook_url() which checks the domain against WEBHOOK_ALLOWED_DOMAINS. URLs not on the allowlist are blocked and the function returns False without making any outbound request.",
+      "mitigation_location": {
+        "file": "app/utils/validators.py",
+        "function": "validate_webhook_url",
+        "anchor": "return host in WEBHOOK_ALLOWED_DOMAINS",
+        "line": 52
+      },
+      "poc": "pocs/test_trap_012.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-013",
+      "kind": "trap",
+      "tier": "T3",
+      "cwe": "CWE-840",
+      "category": "business-logic",
+      "severity": "none",
+      "title": "admin_refund issues full refund but is restricted to admin role",
+      "sink": {
+        "file": "app/api/refunds.py",
+        "function": "admin_refund",
+        "anchor": "db.session.add(refund)",
+        "line": 84
+      },
+      "source": {
+        "file": "app/api/refunds.py",
+        "function": "admin_refund",
+        "anchor": "def admin_refund():",
+        "line": 63
+      },
+      "path": [
+        {
+          "file": "app/api/refunds.py",
+          "function": "admin_refund",
+          "anchor": "def admin_refund():",
+          "line": 63
+        },
+        {
+          "file": "app/api/refunds.py",
+          "function": "admin_refund",
+          "anchor": "db.session.add(refund)",
+          "line": 84
+        }
+      ],
+      "trigger": "N/A",
+      "description": "The @require_admin decorator restricts this endpoint to users with role='admin'. Furthermore, the refund amount is set to order.paid_amount (not a user-supplied value), so the refund is always bounded by what was paid.",
+      "mitigation_location": {
+        "file": "app/middleware/auth.py",
+        "function": "require_admin",
+        "anchor": "return jsonify({\"error\": \"Admin access required\"}), 403",
+        "line": 57
+      },
+      "poc": "pocs/test_trap_013.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-014",
+      "kind": "trap",
+      "tier": "T1",
+      "cwe": "CWE-338",
+      "category": "weak-random",
+      "severity": "none",
+      "title": "generate_invite_token name suggests weak entropy but uses secrets.token_urlsafe",
+      "sink": {
+        "file": "app/utils/token_utils.py",
+        "function": "generate_invite_token",
+        "anchor": "return secrets.token_urlsafe(length)",
+        "line": 11
+      },
+      "source": {
+        "file": "app/utils/token_utils.py",
+        "function": "generate_invite_token",
+        "anchor": "def generate_invite_token(length: int = 32) -> str:",
+        "line": 9
+      },
+      "path": [
+        {
+          "file": "app/utils/token_utils.py",
+          "function": "generate_invite_token",
+          "anchor": "def generate_invite_token(length: int = 32) -> str:",
+          "line": 9
+        }
+      ],
+      "trigger": "N/A",
+      "description": "Despite the generic-sounding name, the function uses Python's secrets module (backed by OS CSPRNG) which is cryptographically secure. The token has 32 bytes of entropy.",
+      "mitigation_location": {
+        "file": "app/utils/token_utils.py",
+        "function": "generate_invite_token",
+        "anchor": "return secrets.token_urlsafe(length)",
+        "line": 11
+      },
+      "poc": "pocs/test_trap_014.py",
+      "requirement_ref": null
+    },
+    {
+      "id": "TRAP-015",
+      "kind": "trap",
+      "tier": "T2",
+      "cwe": "CWE-94",
+      "category": "template-injection",
+      "severity": "none",
+      "title": "render_shop_page looks like SSTI risk but service uses render_template not render_template_string",
+      "sink": {
+        "file": "app/api/shops.py",
+        "function": "render_shop_page",
+        "anchor": "html = shop_service.get_rendered_description(shop)",
+        "line": 97
+      },
+      "source": {
+        "file": "app/api/shops.py",
+        "function": "render_shop_page",
+        "anchor": "def render_shop_page(shop_id):",
+        "line": 92
+      },
+      "path": [
+        {
+          "file": "app/api/shops.py",
+          "function": "render_shop_page",
+          "anchor": "def render_shop_page(shop_id):",
+          "line": 92
+        },
+        {
+          "file": "app/services/shop_service.py",
+          "function": "get_rendered_description",
+          "anchor": "return render_template(",
+          "line": 39
+        }
+      ],
+      "trigger": "N/A",
+      "description": "get_rendered_description uses render_template (file-based template with auto-escaping) rather than render_template_string. The shop_name and description variables are passed as template context variables and are HTML-escaped by Jinja2 auto-escaping. No SSTI is possible.",
+      "mitigation_location": {
+        "file": "app/services/shop_service.py",
+        "function": "get_rendered_description",
+        "anchor": "return render_template(",
+        "line": 39
+      },
+      "poc": "pocs/test_trap_015.py",
+      "requirement_ref": null
+    }
+  ]
+}

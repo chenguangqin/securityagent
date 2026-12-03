@@ -21,6 +21,13 @@ Exit codes: 0 — run completed (report.json placed); 1 — run incomplete
 other agent error; the run directory is retained without report.json);
 2 — invalid input (no run directory is created).
 
+``security-agent eval [--consistency N] [--target DIR] [--labels FILE]``
+(TASK-008) delegates to :func:`core.evalrunner.run_eval`: copy the target,
+drive N review runs over the copy, score each successful run and write
+metrics.json. Same ``--runs-dir``/environment-variable handling and the same
+exit-code convention (0 — at least one successful run; 1 — none; 2 — invalid
+input, nothing created).
+
 ``main`` accepts an injectable ``model_factory`` so tests can run with a
 scripted stand-in model; when omitted, ``build_agent`` lazily loads the real
 model via ``model.load.load_model``.
@@ -70,6 +77,39 @@ def _build_parser() -> argparse.ArgumentParser:
         help="cumulative totalTokens budget for the run (default: unlimited)",
     )
     review.add_argument(
+        "--runs-dir",
+        default=None,
+        help=(
+            "base directory for run artifacts "
+            f"(default: ${RUNS_DIR_ENV} or '{DEFAULT_RUNS_DIR}')"
+        ),
+    )
+
+    evaluate = sub.add_parser(
+        "eval",
+        help="run the evaluation harness (copy target, N reviews, score)",
+    )
+    evaluate.add_argument(
+        "--consistency",
+        type=int,
+        default=1,
+        metavar="N",
+        help="number of independent review runs over the same copy (default: 1)",
+    )
+    evaluate.add_argument(
+        "--target",
+        default=None,
+        help="target directory to audit (default: repo eval/targets/shopapp)",
+    )
+    evaluate.add_argument(
+        "--labels",
+        default=None,
+        help=(
+            "labels.json used for scoring "
+            "(default: repo eval/labels/shopapp/labels.json)"
+        ),
+    )
+    evaluate.add_argument(
         "--runs-dir",
         default=None,
         help=(
@@ -173,6 +213,23 @@ def _cmd_review(
     return 0
 
 
+def _cmd_eval(
+    args: argparse.Namespace, model_factory: Optional[Callable[[], Any]]
+) -> int:
+    # Lazy import: the review path never pays for the eval machinery, and the
+    # cli <-> evalrunner pair stays cycle-free at import time.
+    from .evalrunner import run_eval
+
+    runs_dir = args.runs_dir or os.environ.get(RUNS_DIR_ENV) or DEFAULT_RUNS_DIR
+    return run_eval(
+        target=args.target,
+        labels=args.labels,
+        consistency=args.consistency,
+        runs_dir=runs_dir,
+        model_factory=model_factory,
+    )
+
+
 def main(
     argv: Optional[Sequence[str]] = None,
     model_factory: Optional[Callable[[], Any]] = None,
@@ -184,5 +241,7 @@ def main(
     (no real model is ever loaded).
     """
     args = _build_parser().parse_args(argv)
-    assert args.command == "review"  # the only subcommand; argparse enforces it
+    if args.command == "eval":
+        return _cmd_eval(args, model_factory)
+    assert args.command == "review"  # argparse enforces the subcommand set
     return _cmd_review(args, model_factory)

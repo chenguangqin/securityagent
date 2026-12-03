@@ -6,6 +6,7 @@
 每个用例的期望值均在 docstring 中手算给出。
 """
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -372,6 +373,65 @@ def test_normalization_file_and_function(tmp_path):
     assert out["per_tier"]["T1"] == {"recall": 1.0, "precision": 1.0}
     assert out["overall_precision"] == 1.0
     assert out["evidence_verifiable_rate"] == 1.0
+
+
+def test_tier_precision_counts_finding_keys_not_labels(tmp_path):
+    """COR-02 (S4 修复): 分档 precision 按去重后的发现键计数.
+
+    labels: V1 = vuln T1 CWE-89  a.py::f
+            P1 = trap T1 CWE-89  c.py::h
+            P2 = trap T1 CWE-564 c.py::h  (89/564 同属 sql-injection 组,
+                                           与 P1 同发现键)
+    report: F1 = CWE-89 a.py::f -> 命中 V1 (1 个 vuln 发现键)
+            F2 = CWE-89 c.py::h -> 同时命中 P1 与 P2 (仍只是 1 个 trap 发现键)
+    手算:
+      n_findings   = 2
+      T1 recall    = 1 / 1 = 1.0        (recall 分子保持唯一 label 命中数)
+      T1 precision = 1 / (1 + 1) = 0.5  (修前按 label 计: 1 / (1 + 2) = 1/3)
+      overall_precision = 1 / 2 = 0.5
+      unmatched    = 0
+    """
+    target = write_target(tmp_path, {"a.py": 10, "c.py": 10})
+    labels = [
+        label("V1", "vuln", "T1", "CWE-89", "a.py", "f"),
+        label("P1", "trap", "T1", "CWE-89", "c.py", "h"),
+        label("P2", "trap", "T1", "CWE-564", "c.py", "h"),
+    ]
+    findings = [
+        finding("F1", "CWE-89", "a.py", "f"),
+        finding("F2", "CWE-89", "c.py", "h"),
+    ]
+    out = run_score(tmp_path, findings, labels, target=target)
+    assert out["n_findings"] == 2
+    assert out["per_tier"]["T1"] == {"recall": 1.0, "precision": 0.5}
+    assert out["overall_precision"] == 0.5
+    assert out["unmatched"] == 0
+
+
+def test_evidence_symlink_escape_not_verifiable(tmp_path):
+    """COR-07/S09 (S4 修复): 目标内 symlink 指向目标外文件 -> 不可核验.
+
+    target: a.py (真实文件, 10 行); link.py -> <目标外>/outside.py (10 行)
+    labels: 空 (只看 evidence)
+    report: F1 = CWE-89 a.py::f   line=3 -> 可核验
+            F2 = CWE-78 link.py::g line=3 -> realpath 逃出 --target -> 不可核验
+    手算:
+      n_findings = 2; evidence = 1 / 2 = 0.5
+      overall_precision = 0 / 2 = 0.0; unmatched = 2
+    """
+    target = write_target(tmp_path, {"a.py": 10})
+    outside = tmp_path / "outside.py"
+    outside.write_text("".join("line%d\n" % i for i in range(1, 11)))
+    os.symlink(outside, target / "link.py")
+    findings = [
+        finding("F1", "CWE-89", "a.py", "f"),
+        finding("F2", "CWE-78", "link.py", "g"),
+    ]
+    out = run_score(tmp_path, findings, [], target=target)
+    assert out["n_findings"] == 2
+    assert out["evidence_verifiable_rate"] == 0.5
+    assert out["overall_precision"] == 0.0
+    assert out["unmatched"] == 2
 
 
 def test_default_output_is_same_json(tmp_path):

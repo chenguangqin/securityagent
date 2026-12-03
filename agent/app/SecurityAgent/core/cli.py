@@ -219,7 +219,13 @@ def _cmd_review(
         )
         return 1
 
-    print(store.run_dir)
+    # COR-08: the run is committed; output failures (closed pipe etc.) must
+    # not turn a completed run into a non-zero exit.
+    try:
+        print(store.run_dir)
+        sys.stdout.flush()
+    except Exception:  # BrokenPipeError and friends: swallowed by design
+        pass
     return 0
 
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from typing import Any
 
@@ -61,11 +62,28 @@ def extract_finding_blocks(text: str) -> list[str]:
     return [m.group(1).strip() for m in _FENCE_RE.finditer(text)]
 
 
-def validate_finding(obj: Any) -> list[str]:
-    """Problems with a parsed block; empty list means all required fields exist.
+def _sink_path_problems(file_value: Any) -> list[str]:
+    """Path-semantics problems of ``sink.file`` (COR-04).
 
-    Checks presence of the contract's required fields only (full schema
-    validation happens at commit time in :meth:`RunStore.commit`).
+    The contract defines ``sink.file`` as relative to the target root: an
+    absolute path, or one that still escapes the root after ``normpath``
+    (leading ``..``), is a bad block.
+    """
+    path = str(file_value)
+    if os.path.isabs(path):
+        return [f"invalid sink.file path (absolute): {path}"]
+    normalized = os.path.normpath(path)
+    if normalized == os.pardir or normalized.startswith(os.pardir + os.sep):
+        return [f"invalid sink.file path (escapes target root): {path}"]
+    return []
+
+
+def validate_finding(obj: Any) -> list[str]:
+    """Problems with a parsed block; empty list means the block is acceptable.
+
+    Checks presence of the contract's required fields plus the path semantics
+    of ``sink.file`` (COR-04); full schema validation happens at commit time
+    in :meth:`RunStore.commit`.
     """
     if not isinstance(obj, dict):
         return ["finding block is not a JSON object"]
@@ -73,6 +91,8 @@ def validate_finding(obj: Any) -> list[str]:
     sink = obj.get("sink")
     if "sink" in obj and (not isinstance(sink, dict) or "file" not in sink):
         problems.append("sink.file is required")
+    elif isinstance(sink, dict) and "file" in sink:
+        problems.extend(_sink_path_problems(sink["file"]))
     return problems
 
 
@@ -81,8 +101,8 @@ def parse_findings(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]
 
     Returns ``(findings, rejects)``: valid finding dicts in order, plus one
     reject record per bad block with ``reason`` (``json-decode-error`` |
-    ``missing-required-fields``), ``detail`` and the raw ``block`` text.
-    Never raises on bad input.
+    ``missing-required-fields`` | ``invalid-sink-path``), ``detail`` and the
+    raw ``block`` text. Never raises on bad input.
 
     Reason codes are kebab-case on purpose: these records flow into
     ``RunStore.log_event``, whose high-entropy redaction can mangle long
@@ -101,9 +121,13 @@ def parse_findings(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]
             continue
         problems = validate_finding(obj)
         if problems:
+            if all(p.startswith("invalid sink.file path") for p in problems):
+                reason = "invalid-sink-path"
+            else:
+                reason = "missing-required-fields"
             rejects.append(
                 {
-                    "reason": "missing-required-fields",
+                    "reason": reason,
                     "detail": "; ".join(problems),
                     "block": block,
                 }

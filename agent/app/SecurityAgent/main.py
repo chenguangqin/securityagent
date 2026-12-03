@@ -42,10 +42,12 @@ from strands.models import Model
 from strands.types.exceptions import EventLoopException
 
 from core.agent import build_agent
+from core.cli import DEFAULT_TOKEN_LIMIT
 from core.runstore import (
     BudgetExceededError,
     ReportValidationError,
     RunStore,
+    redact_text,
 )
 
 app = BedrockAgentCoreApp()
@@ -79,7 +81,7 @@ def handle_review(
     payload: Mapping[str, Any],
     model: Optional[Model] = None,
     runs_base: str | Path | None = None,
-    token_limit: Optional[int] = None,
+    token_limit: Optional[int] = DEFAULT_TOKEN_LIMIT,
 ) -> dict[str, Any]:
     """Run one security review for ``payload`` and return the response object.
 
@@ -95,8 +97,10 @@ def handle_review(
     runs_base:
         Base directory for run dirs; defaults to ``<package>/runs``.
     token_limit:
-        Optional cumulative totalTokens budget, passed through to
-        :func:`core.agent.build_agent` and settled again at commit.
+        Cumulative totalTokens budget, passed through to
+        :func:`core.agent.build_agent` and settled again at commit. Defaults
+        to ``core.cli.DEFAULT_TOKEN_LIMIT`` (COR-01: the payload cannot
+        override it); ``None`` disables the budget.
 
     Returns
     -------
@@ -128,7 +132,10 @@ def handle_review(
 
     # -- run: shared core end to end ----------------------------------------
     run_store = RunStore(base_dir=runs_base if runs_base is not None else DEFAULT_RUNS_BASE)
-    log.info("review run %s started for target %s", run_store.run_id, target)
+    # S08: the target may carry secrets in its path name — redact before logging.
+    log.info(
+        "review run %s started for target %s", run_store.run_id, redact_text(target)
+    )
     started = time.monotonic()
     built = build_agent(target_path, run_store, model=model, token_limit=token_limit)
 
@@ -164,7 +171,9 @@ def handle_review(
         return _error("report_invalid", str(exc), run_dir=str(run_store.run_dir))
 
     log.info("review run %s committed: %s", run_store.run_id, report_path)
-    response_text = f"{result}\n\nrun_dir: {run_store.run_dir}"
+    # S08: the agent text leaves the process here — same redaction as every
+    # other exit surface.
+    response_text = redact_text(f"{result}\n\nrun_dir: {run_store.run_dir}")
     return {
         "response": response_text,
         "run_dir": str(run_store.run_dir),

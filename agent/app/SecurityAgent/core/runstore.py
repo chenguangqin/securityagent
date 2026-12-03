@@ -41,6 +41,9 @@ _MAX_MKDIR_RETRIES = 100
 REDACTED_MARK = "…[redacted]"
 _ENTROPY_THRESHOLD = 3.5  # bits/char over candidates of length >= 20
 
+#: USD per million tokens for the usage cost estimate (COR-05, overridable).
+PRICE_PER_MTOK = {"input": 3.0, "output": 15.0}
+
 
 class RunStoreError(Exception):
     """Base error for run store failures."""
@@ -60,12 +63,42 @@ _PEM_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*-----.*?-----END [A-Z0-9 ]*-----", re.DOTALL
 )
 _AWS_KEY_RE = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
-_KV_RE = re.compile(
-    r"(?i)\b(password|secret|token)(\s*[:=]\s*)(\"[^\"\n]+\"|'[^'\n]+'|[^\s,;]+)"
+
+#: Common secret-bearing key names (S06/COR-03). Used both by the free-text
+#: key=value rule and by the structural rule in :func:`redact_obj`.
+SENSITIVE_KEY_NAMES = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "access_key",
+    "private_key",
+    "authorization",
+    "credential",
 )
-# No '/' or '-' in the candidate class so paths, run ids and UUIDs split into
-# short harmless segments; base64/hex secrets still surface >=20-char runs.
-_HIGH_ENTROPY_RE = re.compile(r"[A-Za-z0-9+=_]{20,}")
+_SENSITIVE_KEYS = frozenset(SENSITIVE_KEY_NAMES)
+
+# key[:=]value with optionally-quoted key and optionally-quoted value, e.g.
+#   password=hunter2 | "password": "hunter2" | 'secret' = '...'
+_KV_RE = re.compile(
+    r"(?i)([\"']?)\b(" + "|".join(SENSITIVE_KEY_NAMES) + r")\b\1"
+    r"(\s*[:=]\s*)"
+    r"(\"[^\"\n]+\"|'[^'\n]+'|[^\s,;]+)"
+)
+
+# '/' and '-' are part of the candidate class (S06: base64url / AWS secret
+# style tokens), with explicit carve-outs in _entropy_repl so paths, run ids,
+# UUIDs and kebab-case identifiers stay untouched.
+_HIGH_ENTROPY_RE = re.compile(r"[A-Za-z0-9+=_/-]{20,}")
+_PURE_PATH_RE = re.compile(r"[\w.\-]+(?:/[\w.\-]+)+")
+_RUN_ID_LIKE_RE = re.compile(r"\d{8}T\d{6}Z-\d+-[a-z0-9]{4}")
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+    r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
 
 
 def _mark(value: str) -> str:
@@ -74,11 +107,12 @@ def _mark(value: str) -> str:
 
 
 def _kv_repl(m: re.Match) -> str:
-    value = m.group(3)
+    prefix = m.group(1) + m.group(2) + m.group(1) + m.group(3)
+    value = m.group(4)
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         quote = value[0]
-        return m.group(1) + m.group(2) + quote + _mark(value[1:-1]) + quote
-    return m.group(1) + m.group(2) + _mark(value)
+        return prefix + quote + _mark(value[1:-1]) + quote
+    return prefix + _mark(value)
 
 
 def _shannon_entropy(s: str) -> float:
@@ -86,10 +120,41 @@ def _shannon_entropy(s: str) -> float:
     return -sum(c / n * math.log2(c / n) for c in Counter(s).values())
 
 
+def _looks_like_path(token: str) -> bool:
+    """Heuristic carve-out for filesystem paths among '/'-bearing candidates.
+
+    Absolute paths are always paths. A relative pure-path form
+    (``seg/seg/...``) counts as a path when it looks like a real one: some
+    segment has an extension dot, or every segment is lowercase. A
+    slash-separated secret (``aB3/dE4/...``) matches neither and stays a
+    redaction candidate.
+    """
+    if token.startswith("/"):
+        return True
+    if not _PURE_PATH_RE.fullmatch(token):
+        return False
+    segments = token.split("/")
+    return any("." in seg for seg in segments) or all(
+        seg == seg.lower() for seg in segments
+    )
+
+
 def _entropy_repl(m: re.Match) -> str:
     token = m.group(0)
-    if token.isdigit():  # long numbers (timestamps, counters) are not secrets
+    core = token.replace("-", "").replace("/", "")
+    if core.isdigit():  # long numbers (timestamps, counters) are not secrets
         return token
+    if "/" in token and _looks_like_path(token):
+        return token
+    if "-" in token or "/" in token:
+        # Separator-bearing candidates: kebab-case identifiers and natural
+        # phrases carry no digit+letter mix; run ids / UUIDs are known shapes.
+        if not (
+            any(c.isdigit() for c in core) and any(c.isalpha() for c in core)
+        ):
+            return token
+        if _RUN_ID_LIKE_RE.fullmatch(token) or _UUID_RE.fullmatch(token):
+            return token
     if _shannon_entropy(token) >= _ENTROPY_THRESHOLD:
         return _mark(token)
     return token
@@ -104,15 +169,53 @@ def redact_text(text: str) -> str:
     return text
 
 
+def _is_sensitive_key(key: str) -> bool:
+    """True for a dict key naming a secret (quotes stripped, case-folded)."""
+    return key.strip("\"'").lower() in _SENSITIVE_KEYS
+
+
 def redact_obj(obj: Any) -> Any:
-    """Recursively redact every string field of a JSON-like object."""
+    """Recursively redact every string field of a JSON-like object.
+
+    String keys are redacted like values (S07). A string value under a
+    sensitive key (``password``/``token``/... — see ``SENSITIVE_KEY_NAMES``)
+    is wholly replaced regardless of length or shape (COR-03).
+    """
     if isinstance(obj, str):
         return redact_text(obj)
     if isinstance(obj, Mapping):
-        return {k: redact_obj(v) for k, v in obj.items()}
+        out: dict[Any, Any] = {}
+        for k, v in obj.items():
+            new_key = redact_text(k) if isinstance(k, str) else k
+            if isinstance(k, str) and _is_sensitive_key(k) and isinstance(v, str):
+                out[new_key] = v if v.endswith(REDACTED_MARK) else _mark(v)
+            else:
+                out[new_key] = redact_obj(v)
+        return out
     if isinstance(obj, (list, tuple)):
         return [redact_obj(v) for v in obj]
     return obj
+
+
+def estimate_cost_usd(usage: Mapping[str, Any]) -> float | None:
+    """``inputTokens``/``outputTokens`` priced at :data:`PRICE_PER_MTOK`.
+
+    Returns ``None`` when neither token field is a number (COR-05: the
+    estimate is omitted rather than fabricated).
+    """
+
+    def _num(key: str) -> float | None:
+        value = usage.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        return None
+
+    inp, out = _num("inputTokens"), _num("outputTokens")
+    if inp is None and out is None:
+        return None
+    return (inp or 0.0) * PRICE_PER_MTOK["input"] / 1e6 + (
+        out or 0.0
+    ) * PRICE_PER_MTOK["output"] / 1e6
 
 
 # ----------------------------------------------------------------------- run id
@@ -183,8 +286,12 @@ class RunStore:
     # -- work artifacts ----------------------------------------------------------
 
     def append_finding(self, finding: Mapping[str, Any]) -> None:
-        """Append one finding to findings.work.jsonl, flush + fsync (REQ-06(3))."""
-        self._append_jsonl(self.findings_work_path, dict(finding))
+        """Append one finding to findings.work.jsonl, flush + fsync (REQ-06(3)).
+
+        Redacted *before* hitting disk (S05): the work artifact must never
+        carry full secret originals either.
+        """
+        self._append_jsonl(self.findings_work_path, redact_obj(dict(finding)))
 
     def log_event(self, event: Mapping[str, Any]) -> None:
         """Append one event line to events.jsonl, redacted before hitting disk."""
@@ -228,7 +335,11 @@ class RunStore:
         if config is not None:
             report["config"] = dict(config)
         if usage is not None:
-            report["usage"] = dict(usage)
+            usage_dict = dict(usage)
+            cost = estimate_cost_usd(usage_dict)
+            if cost is not None:  # COR-05: omitted when no token fields exist
+                usage_dict["estimated_cost_usd"] = cost
+            report["usage"] = usage_dict
         if elapsed_s is not None:
             report["elapsed_s"] = elapsed_s
 

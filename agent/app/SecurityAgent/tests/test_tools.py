@@ -198,7 +198,9 @@ def test_happy_path_records_no_denial_events(tmp_target, labels_dir, recorder):
     tools.read_file("app.py")
     tools.list_dir(".")
     tools.grep("password", ".")
-    assert recorder.events == []
+    # S4 COR-06: successful calls now record tool_call events; the assertion
+    # pins that the happy path records no *denial* events.
+    assert [e for e in recorder.events if e["event"] == "access_denied"] == []
 
 
 # ---------------------------------------------------------------------------

@@ -102,16 +102,19 @@ def _is_within(root: str, candidate: str) -> bool:
 # ----------------------------------------------------------------- copy phase
 
 
-def _copy_target(target_real: str, labels_root: str) -> tuple[str, str]:
+def _copy_target(
+    target_real: str, protected_roots: Sequence[str]
+) -> tuple[str, str]:
     """Copy the (validated) target into a fresh temp dir.
 
     Returns ``(copy_root, tmp_parent)``; the caller removes ``tmp_parent``.
 
     - ``symlinks=True``: no dereferencing — a symlink pointing into labels is
       copied as a symlink and left for the tool layer's realpath gate.
-    - Any *real* (non-link) entry whose realpath lies inside ``labels_root``
-      is excluded, so a target tree that physically contains the labels tree
-      is copied without it (design §5).
+    - Any *real* (non-link) entry whose realpath lies inside one of the
+      ``protected_roots`` (the anti-laundering labels root plus the actual
+      labels file location, S04) is excluded, so a target tree that
+      physically contains labels is copied without them (design §5).
     """
     tmp_parent = tempfile.mkdtemp(prefix="security-agent-eval-")
     copy_root = os.path.join(tmp_parent, "target")
@@ -123,7 +126,8 @@ def _copy_target(target_real: str, labels_root: str) -> tuple[str, str]:
             if os.path.islink(path):
                 continue  # kept as a link; blocked at access time if it
                 # points into labels (tool layer realpath check)
-            if _is_within(labels_root, os.path.realpath(path)):
+            real = os.path.realpath(path)
+            if any(_is_within(root, real) for root in protected_roots):
                 skipped.add(name)
         return skipped
 
@@ -138,8 +142,15 @@ def _drive_review(
     copy_root: str,
     runs_dir: str | os.PathLike[str],
     model_factory: Optional[Callable[[], Any]],
+    token_limit: Optional[int],
+    labels_roots: Sequence[str],
 ) -> dict[str, Any]:
     """One independent review run over the copy (same flow as ``review``).
+
+    ``token_limit`` is enforced exactly like the ``review`` subcommand
+    (COR-01: BudgetHook in-loop + commit settlement); ``labels_roots`` are
+    forwarded to the sandbox tools (S04: the actual labels location is
+    protected too).
 
     Returns ``{"run_id", "status", "report_path"}`` — status "ok" with the
     placed report.json path on success, otherwise the failure reason
@@ -154,7 +165,13 @@ def _drive_review(
     start = time.monotonic()
     try:
         model = model_factory() if model_factory is not None else None
-        built = build_agent(copy_root, store, model=model, token_limit=None)
+        built = build_agent(
+            copy_root,
+            store,
+            model=model,
+            token_limit=token_limit,
+            labels_root=tuple(labels_roots),
+        )
         built.agent(_review_instruction(Path(copy_root)))
 
         usage = dict(built.agent.event_loop_metrics.accumulated_usage or {})
@@ -164,6 +181,7 @@ def _drive_review(
             config=built.config,
             usage=usage,
             elapsed_s=round(time.monotonic() - start, 3),
+            budget={"totalTokens": built.token_limit},
         )
     except Exception as exc:
         reason, detail = _classify_failure(exc)
@@ -349,6 +367,10 @@ def _print_summary(
 # --------------------------------------------------------------------- driver
 
 
+#: Sentinel: "use cli.DEFAULT_TOKEN_LIMIT" (resolved lazily, cycle-free).
+_TOKEN_LIMIT_DEFAULT: Any = object()
+
+
 def run_eval(
     *,
     target: str | os.PathLike[str] | None = None,
@@ -357,13 +379,21 @@ def run_eval(
     runs_dir: str | os.PathLike[str] = "runs",
     model_factory: Optional[Callable[[], Any]] = None,
     labels_root: str | os.PathLike[str] | None = None,
+    token_limit: Optional[int] = _TOKEN_LIMIT_DEFAULT,
 ) -> int:
     """Run one evaluation; returns the process exit code (0 / 1 / 2).
 
     ``model_factory`` is the same testability seam as ``review``: called once
     per review run. ``labels_root`` overrides the anti-laundering root for
-    tests; it defaults to the repo's ``eval/labels`` realpath.
+    tests; it defaults to the repo's ``eval/labels`` realpath. ``token_limit``
+    is the per-review-run cumulative totalTokens budget (COR-01); it defaults
+    to ``cli.DEFAULT_TOKEN_LIMIT`` and ``None`` disables the budget.
     """
+    if token_limit is _TOKEN_LIMIT_DEFAULT:
+        # Lazy import mirrors the module's cli<->evalrunner convention.
+        from .cli import DEFAULT_TOKEN_LIMIT
+
+        token_limit = DEFAULT_TOKEN_LIMIT
     labels_root_real = (
         os.path.realpath(os.fspath(labels_root))
         if labels_root is not None
@@ -400,6 +430,18 @@ def run_eval(
         )
         return 2
 
+    # S04: the *actual* labels file (parameter or default) is protected too:
+    # its realpath and containing directory join the copy-exclusion roots and
+    # are forwarded to the sandbox tools. The directory is only excluded from
+    # the copy when it does not contain the target ([假设] a labels file next
+    # to / above the target is a normal layout and must not empty the copy;
+    # in that case the file itself is still excluded).
+    labels_file_real = os.path.realpath(str(labels_path))
+    labels_dir_real = os.path.dirname(labels_file_real)
+    copy_protect_roots = [labels_root_real, labels_file_real]
+    if not _is_within(labels_dir_real, target_real):
+        copy_protect_roots.append(labels_dir_real)
+
     store = RunStore(base_dir=runs_dir)  # the eval's own run directory
     store.log_event(
         {
@@ -412,12 +454,27 @@ def run_eval(
 
     tmp_parent: Optional[str] = None
     try:
-        copy_root, tmp_parent = _copy_target(target_real, labels_root_real)
+        copy_root, tmp_parent = _copy_target(target_real, copy_protect_roots)
         store.log_event({"type": "target_copied", "dst": copy_root})
+
+        # S04: forward the labels locations to the sandbox tools. The labels
+        # directory is used unless it contains the copy itself (which would
+        # deny every read); then the labels file alone is protected.
+        copy_real = os.path.realpath(copy_root)
+        extra_root = (
+            labels_dir_real
+            if not _is_within(labels_dir_real, copy_real)
+            else labels_file_real
+        )
+        tools_labels_roots = [labels_root_real]
+        if extra_root not in tools_labels_roots:
+            tools_labels_roots.append(extra_root)
 
         # -- N independent review runs over the same copy --
         entries = [
-            _drive_review(copy_root, runs_dir, model_factory)
+            _drive_review(
+                copy_root, runs_dir, model_factory, token_limit, tools_labels_roots
+            )
             for _ in range(consistency)
         ]
 
@@ -493,7 +550,13 @@ def run_eval(
             },
         }
         metrics_path = _write_metrics(store, payload)
-        _print_summary(store, payload, metrics_path)
+        # COR-08: metrics.json is placed; summary-output failures (closed
+        # pipe etc.) must not turn a completed eval into a non-zero exit.
+        try:
+            _print_summary(store, payload, metrics_path)
+            sys.stdout.flush()
+        except Exception:  # BrokenPipeError and friends: swallowed by design
+            pass
         return 0
     finally:
         if tmp_parent is not None:

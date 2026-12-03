@@ -555,14 +555,18 @@ def test_review_runs_on_copy_and_original_is_untouched(
     before = snapshot_tree(tmp_target)
     captured: dict[str, Any] = {}
 
-    def spy(target_root, run_store, model=None, token_limit=None):
+    def spy(target_root, run_store, model=None, token_limit=None, labels_root=None):
         root = Path(target_root)
         captured.setdefault("roots", []).append(os.path.realpath(str(root)))
         captured["files"] = sorted(
             str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()
         )
         return real_build_agent(
-            target_root, run_store, model=model, token_limit=token_limit
+            target_root,
+            run_store,
+            model=model,
+            token_limit=token_limit,
+            labels_root=labels_root,
         )
 
     monkeypatch.setattr(evalrunner, "build_agent", spy)
@@ -609,13 +613,17 @@ def test_labels_subtree_inside_target_excluded_from_copy(
     scoring_labels = write_labels(tmp_path / "labels.json", [])
     captured: dict[str, Any] = {}
 
-    def spy(target_root, run_store, model=None, token_limit=None):
+    def spy(target_root, run_store, model=None, token_limit=None, labels_root=None):
         root = Path(target_root)
         captured["files"] = sorted(
             str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()
         )
         return real_build_agent(
-            target_root, run_store, model=model, token_limit=token_limit
+            target_root,
+            run_store,
+            model=model,
+            token_limit=token_limit,
+            labels_root=labels_root,
         )
 
     monkeypatch.setattr(evalrunner, "build_agent", spy)

@@ -25,9 +25,10 @@ but reaches the caller wrapped in strands' ``EventLoopException``; unwrap via
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from strands import Agent
 from strands.hooks import BeforeModelCallEvent, HookProvider, HookRegistry
@@ -132,14 +133,19 @@ class BuiltAgent:
     prompt_version: str
     model_id: str
     token_limit: Optional[int]
+    model_params: dict[str, Any] = field(default_factory=dict)
+    components: dict[str, Any] = field(default_factory=dict)
 
     @property
     def config(self) -> dict[str, Any]:
-        """Run-config fragment: prompt version, model identifier, budget."""
+        """Run-config fragment: prompt version, model identifier + params,
+        budget, and wired components (COR-05)."""
         return {
             "prompt_version": self.prompt_version,
             "model_id": self.model_id,
+            "model_params": self.model_params,
             "token_limit": self.token_limit,
+            "components": self.components,
         }
 
 
@@ -148,6 +154,9 @@ def build_agent(
     run_store: RunStore,
     model: Optional[Model] = None,
     token_limit: Optional[int] = None,
+    labels_root: (
+        str | os.PathLike[str] | Iterable[str | os.PathLike[str]] | None
+    ) = None,
 ) -> BuiltAgent:
     """Construct the reviewing agent over ``target_root``.
 
@@ -163,6 +172,10 @@ def build_agent(
     token_limit:
         Cumulative totalTokens budget enforced by :class:`BudgetHook`
         (``None`` = unlimited).
+    labels_root:
+        Optional labels root(s) forwarded to the sandbox tools (S04: the eval
+        runner passes the actual labels location). ``None`` keeps the tools'
+        default (repo ``eval/labels``).
     """
     if model is None:
         from model.load import load_model  # lazy: never imported when injected
@@ -170,23 +183,36 @@ def build_agent(
         model = load_model()
 
     tools = create_strands_tools(
-        target_root, event_recorder=_RunStoreRecorder(run_store)
+        target_root,
+        labels_root=labels_root,
+        event_recorder=_RunStoreRecorder(run_store),
     )
 
     # BudgetHook registered first so its Before check runs before PersistHooks
     # logs a model_call event for a call that will never be issued.
+    hooks = [BudgetHook(token_limit, run_store=run_store), PersistHooks(run_store)]
     agent = Agent(
         model=model,
         tools=tools,
-        hooks=[BudgetHook(token_limit, run_store=run_store), PersistHooks(run_store)],
+        hooks=hooks,
         system_prompt=load_review_prompt(),
         callback_handler=None,
     )
 
-    model_id = str((model.get_config() or {}).get("model_id", "unknown"))
+    model_config = dict(model.get_config() or {})
+    model_id = str(model_config.pop("model_id", "unknown"))
+    components = {
+        "tools": [
+            getattr(t, "tool_name", getattr(t, "__name__", str(t))) for t in tools
+        ],
+        "hooks": [type(h).__name__ for h in hooks],
+        "prompt": REVIEW_PROMPT_VERSION,
+    }
     return BuiltAgent(
         agent=agent,
         prompt_version=REVIEW_PROMPT_VERSION,
         model_id=model_id,
         token_limit=token_limit,
+        model_params=model_config,
+        components=components,
     )

@@ -24,11 +24,15 @@
   * 命中 vuln = TP; 命中 trap = 误报; 都不命中 = unmatched
     (unmatched 不计入分档 precision, 但计入 overall_precision 分母)
   * 分档 recall = 该档命中 vuln 标注数 / 该档 vuln 标注总数 (recall 分子按 label 唯一命中数)
-  * 分档 precision = 该档命中 vuln / (该档命中 vuln + 该档命中 trap)
+  * 分档 precision 按去重后的发现键计数 (COR-02): 一个发现键同组命中多条 label
+    时该档 TP/误报计数仍为 1; 分档 precision = 该档命中 vuln 的发现键数 /
+    (该档命中 vuln 的发现键数 + 该档命中 trap 的发现键数)
   * overall_precision = 命中 vuln 的 findings 数 / n_findings (去重后)
   * 零分母 -> 该指标输出 "N/A"; 某档完全无标注 -> 该档整体输出 "N/A"
   * 证据核验只以 --target 为依据, 禁止解析 report.target (可能被脱敏);
-    核验 = sink.file 在 --target 下存在且 line <= 该文件行数;
+    核验 = sink.file 在 --target 下存在且 line <= 该文件行数, 且 --target 根与
+    候选文件都 realpath 后仍满足组件级包含 (COR-07/S09: symlink 指向目标外
+    的文件不可核验);
     省略 --target 时跳过核验并输出 "skipped"
 
 stdlib only, 独立可执行; 讲师版可整体替换本文件 (接口冻结)。
@@ -103,6 +107,8 @@ def evidence_ok(entry, target):
     """核验: sink.file 在 --target 下存在且 line <= 该文件行数。
 
     只依据 --target, 不读 report.target。line 缺省时只核验文件存在。
+    COR-07/S09: --target 根与候选文件都 realpath 后做组件级包含检查,
+    目标内 symlink 指向目标外文件时不可核验。
     """
     sink = entry.get("sink") or {}
     rel = norm_file(sink.get("file"), target)
@@ -110,8 +116,14 @@ def evidence_ok(entry, target):
         return False
     if rel.split(os.sep)[0] == os.pardir:  # 归一化后逃出目标根
         return False
-    path = os.path.join(target, rel)
-    if not os.path.isfile(path):
+    real_target = os.path.realpath(os.path.abspath(target))
+    real_path = os.path.realpath(os.path.join(target, rel))
+    try:
+        if os.path.commonpath([real_target, real_path]) != real_target:
+            return False  # realpath 后逃出目标根 (symlink 等)
+    except ValueError:
+        return False
+    if not os.path.isfile(real_path):
         return False
     line = sink.get("line")
     if line is None:
@@ -122,7 +134,7 @@ def evidence_ok(entry, target):
         return False
     if line < 1:
         return False
-    with open(path, "rb") as fh:
+    with open(real_path, "rb") as fh:
         n_lines = len(fh.read().splitlines())
     return line <= n_lines
 
@@ -140,7 +152,7 @@ def score(report, labels, target, cwe_to_group):
         deduped.setdefault(finding_key(f, target, cwe_to_group), f)
     n_findings = len(deduped)
 
-    # 标注索引: 发现键 -> label id 列表 (vuln / trap 分开)
+    # 标注索引: 发现键 -> (lid, tier) 列表 (vuln / trap 分开)
     label_list = labels.get("findings") or []
     label_info = []  # (lid, kind, tier)
     vuln_keys = {}
@@ -148,23 +160,40 @@ def score(report, labels, target, cwe_to_group):
     for i, lab in enumerate(label_list):
         lid = lab.get("id") or "__label_%d" % i
         kind = lab.get("kind")
-        label_info.append((lid, kind, lab.get("tier")))
+        tier = lab.get("tier")
+        label_info.append((lid, kind, tier))
         if kind == "vuln":
-            vuln_keys.setdefault(finding_key(lab, None, cwe_to_group), []).append(lid)
+            vuln_keys.setdefault(finding_key(lab, None, cwe_to_group), []).append(
+                (lid, tier)
+            )
         elif kind == "trap":
-            trap_keys.setdefault(finding_key(lab, None, cwe_to_group), []).append(lid)
+            trap_keys.setdefault(finding_key(lab, None, cwe_to_group), []).append(
+                (lid, tier)
+            )
 
     # 匹配: 命中 vuln = TP; 命中 trap = 误报; 都不命中 = unmatched
+    # 分档 TP/误报按去重后的发现键计数 (COR-02): 一个发现键同组命中多条
+    # label 时, 该档的 precision 计数仍为 1; recall 分子保持唯一 label 命中数。
     hit_vuln_ids = set()
     hit_trap_ids = set()
     tp_findings = 0
     unmatched = 0
+    tier_vuln_fkeys = dict.fromkeys(TIERS, 0)  # 该档命中 vuln 的发现键数
+    tier_trap_fkeys = dict.fromkeys(TIERS, 0)  # 该档命中 trap 的发现键数
     for key in deduped:
         if key in vuln_keys:
             tp_findings += 1
-            hit_vuln_ids.update(vuln_keys[key])
+            matched = vuln_keys[key]
+            hit_vuln_ids.update(lid for lid, _ in matched)
+            for tier in {t for _, t in matched}:
+                if tier in tier_vuln_fkeys:
+                    tier_vuln_fkeys[tier] += 1
         elif key in trap_keys:
-            hit_trap_ids.update(trap_keys[key])
+            matched = trap_keys[key]
+            hit_trap_ids.update(lid for lid, _ in matched)
+            for tier in {t for _, t in matched}:
+                if tier in tier_trap_fkeys:
+                    tier_trap_fkeys[tier] += 1
         else:
             unmatched += 1
 
@@ -176,10 +205,11 @@ def score(report, labels, target, cwe_to_group):
             per_tier[tier] = "N/A"  # 该档无任何标注
             continue
         vuln_hits = sum(1 for lid in vuln_ids if lid in hit_vuln_ids)
-        trap_hits = sum(1 for lid in trap_ids if lid in hit_trap_ids)
+        vuln_f = tier_vuln_fkeys[tier]
+        trap_f = tier_trap_fkeys[tier]
         per_tier[tier] = {
             "recall": _ratio(vuln_hits, len(vuln_ids)),
-            "precision": _ratio(vuln_hits, vuln_hits + trap_hits),
+            "precision": _ratio(vuln_f, vuln_f + trap_f),
         }
 
     if target is None:

@@ -56,6 +56,13 @@ RUNS_DIR_ENV = "SECURITY_AGENT_RUNS_DIR"
 #: Default runs base directory, relative to the current working directory.
 DEFAULT_RUNS_DIR = "runs"
 
+#: Default cumulative totalTokens budget for a review run (NFR-01, TASK-011).
+#: Formula (DESIGN §8): ceil(measured single-review totalTokens × 2.5 ÷ 10000)
+#: × 10000. Measured 2026-12-03 over eval/targets/shopapp (run
+#: 20261203T103453Z-84274-dpe6): usage.totalTokens = 90553 →
+#: ceil(90553 × 2.5 / 10000) × 10000 = 230000.
+DEFAULT_TOKEN_LIMIT = 230_000
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -73,8 +80,11 @@ def _build_parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--token-limit",
         type=int,
-        default=None,
-        help="cumulative totalTokens budget for the run (default: unlimited)",
+        default=DEFAULT_TOKEN_LIMIT,
+        help=(
+            "cumulative totalTokens budget for the run "
+            f"(default: {DEFAULT_TOKEN_LIMIT})"
+        ),
     )
     review.add_argument(
         "--runs-dir",

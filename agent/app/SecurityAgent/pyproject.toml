@@ -25,3 +25,11 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
+
+[tool.pytest.ini_options]
+# TASK-011: the `live` marker gates tests that read live-run (Bedrock) baseline
+# artifacts. They are deselected by default and only run with `-m live`.
+markers = [
+    "live: reads artifacts of live Bedrock baseline runs (deselected by default; select with -m live)",
+]
+addopts = '-m "not live"'

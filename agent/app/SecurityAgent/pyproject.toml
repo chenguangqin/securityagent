@@ -14,5 +14,14 @@ dependencies = [
     "strands-agents >= 1.15.0, < 2.0.0",
 ]
 
+[project.scripts]
+security-agent = "core.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest >= 8",
+    "jsonschema >= 4",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["."]

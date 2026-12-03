@@ -1,0 +1,13 @@
+{
+  "sql-injection": [89, 564, 943],
+  "command-injection": [77, 78, 88],
+  "code-injection": [94, 95, 96, 917],
+  "path-traversal": [22, 23, 35, 36, 73],
+  "deserialization": [502],
+  "ssrf": [441, 918],
+  "authz": [284, 285, 566, 639, 862, 863],
+  "business-logic": [840, 841],
+  "hardcoded-secrets": [259, 321, 547, 798],
+  "weak-crypto": [326, 327, 330, 331, 338],
+  "input-validation": [20, 915, 1284]
+}

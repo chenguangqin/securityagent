@@ -8,18 +8,17 @@
 # server process via the default credential chain); no assertions on model
 # output content. Repeatable; cleans up server + temp dirs on any exit.
 #
-# Probe record (2026-12-03):
-# - `agentcore` CLI (bedrock-agentcore-starter-toolkit) is NOT installed in
-#   this venv nor on PATH (`agentcore dev --help` -> command not found), so
-#   the sanctioned equivalent is used: BedrockAgentCoreApp.run() launched via
-#   an inline `uv run python -c`.
-# - Binding (security red line): app.run(host=...) is the bind parameter
-#   (.venv/.../bedrock_agentcore/runtime/app.py::BedrockAgentCoreApp.run).
-#   host=None auto-detects and picks 0.0.0.0 only inside Docker (/.dockerenv
-#   or $DOCKER_CONTAINER); we do NOT rely on auto-detection — host=127.0.0.1
-#   is passed explicitly and DOCKER_CONTAINER is scrubbed from the env.
-#   After startup, lsof must show the listener on 127.0.0.1:<port> and on
-#   nothing else, or the script fails.
+# Probe record (2026-12-03, updated 2026-12-04):
+# - 2026-12-03: `agentcore` CLI was not installed; the smoke ran via the
+#   sanctioned equivalent (BedrockAgentCoreApp.run(host='127.0.0.1')).
+# - 2026-12-04: agentcore CLI v1.6.0 installed (COR-09 resolution). The smoke
+#   now runs the REAL chain: `agentcore dev --mode headless --port <port>`,
+#   launched from the agent project dir (agent/agentcore/agentcore.json names
+#   runtime SecurityAgent, entrypoint main.py). CLI missing is now a hard
+#   failure (no silent fallback) — that regression must be visible.
+# - Binding (security red line): verified at runtime via lsof; agentcore dev
+#   v1.6.0 binds localhost only (实测 127.0.0.1:<port>, 两个子进程同一端口)。
+#   Any *:PORT / 0.0.0.0:PORT / [::]:PORT listener fails the script.
 # - Endpoints (probed in SDK source): POST /invocations (payload passed to
 #   the @app.entrypoint handler verbatim; handler's dict is the response
 #   body, unwrapped), GET /ping (readiness).
@@ -47,6 +46,12 @@ cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
+  # agentcore dev spawns child runtime processes; reap any listener left on $PORT.
+  if [[ -n "${PORT:-}" ]]; then
+    local leftover
+    leftover="$(lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null || true)"
+    [[ -n "$leftover" ]] && kill $leftover 2>/dev/null || true
+  fi
   rm -rf "$SAMPLE_DIR" "$WORK_DIR"
   exit "$code"
 }
@@ -72,10 +77,13 @@ def connect() -> str:
 EOF
 echo "sample dir: $SAMPLE_DIR"
 
-# 2) Start the local dev server in the background, loopback-only (red line:
-#    explicit host=127.0.0.1; never rely on auto-detection).
+# 2) Start the local dev server via the real agentcore CLI (headless mode),
+#    from the agent project dir. CLI missing = hard failure (COR-09).
+command -v agentcore >/dev/null 2>&1 \
+  || fail "agentcore CLI not on PATH; install it (the smoke must exercise the real 'agentcore dev' chain)"
+AGENT_DIR="$(cd "$PKG_DIR/../.." && pwd)"
 T0="$(date +%s)"
-env -u DOCKER_CONTAINER uv run python -c "from main import app; app.run(host='127.0.0.1', port=${PORT})" \
+( cd "$AGENT_DIR" && exec env -u DOCKER_CONTAINER agentcore dev --mode headless --port "$PORT" ) \
   >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 echo "server pid: $SERVER_PID, port: $PORT"

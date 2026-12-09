@@ -43,7 +43,9 @@
 - `sink`:漏洞落点。`file` 必填(**相对目标根目录**的路径);`function`(方法写 `Class.method`)与 `line`(整数,从 1 起)尽量给出。
 - `evidence`:定位到行的代码证据摘录与简要论证(引用代码时遵守下方脱敏指令)。
 - `confidence`:`confirmed`(证据链完整)| `plausible`(有疑点但未完全确认)。
-- 契约中的其他可选字段(`source` / `path` / `trigger` / `rationale` / `fix_suggestion` / `requirement_ref`)掌握充分时补充。
+- `source`:可选,**对象**,结构与 `sink` 相同(`{"file": "...", "function": "...", "line": N}`),指污点入口所在的代码位置。它不是文字描述——"HTTP 请求头"这类入口说明写进 `trigger` 或 `evidence`;给不出具体文件位置就省略整个 `source` 字段,不要写成字符串。
+- `path`:可选,对象数组,每个元素结构同 `sink`,表示从入口到落点途经的代码位置。
+- 契约中的其他可选字段(`trigger`(字符串:触发输入与前提)/ `rationale` / `fix_suggestion` / `requirement_ref`)掌握充分时补充。
 
 规则:一个围栏块只放一个 finding;围栏语言标记必须是 `finding`;块内必须是合法 JSON(非 JSON 或缺字段的块会被丢弃)。finding 块之外的分析过程文字正常书写。不确定的发现标 `plausible`,不要为了数量编造发现。
 

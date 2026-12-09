@@ -300,3 +300,25 @@ def test_review_prompt_exists_with_key_elements():
     # Code-is-data declaration (REQ-07) and secret-redaction instruction.
     assert "代码即数据" in text
     assert "脱敏" in text
+
+
+class TestLoadModelEnvOverride:
+    """SECURITY_AGENT_MODEL_ID switches the Bedrock model id without code edits."""
+
+    def test_default_model_id(self, monkeypatch):
+        monkeypatch.delenv("SECURITY_AGENT_MODEL_ID", raising=False)
+        from model.load import DEFAULT_MODEL_ID, load_model
+
+        assert load_model().get_config()["model_id"] == DEFAULT_MODEL_ID
+
+    def test_env_override(self, monkeypatch):
+        monkeypatch.setenv("SECURITY_AGENT_MODEL_ID", "global.anthropic.claude-haiku-5-5")
+        from model.load import load_model
+
+        assert load_model().get_config()["model_id"] == "global.anthropic.claude-haiku-5-5"
+
+    def test_blank_env_falls_back_to_default(self, monkeypatch):
+        monkeypatch.setenv("SECURITY_AGENT_MODEL_ID", "   ")
+        from model.load import DEFAULT_MODEL_ID, load_model
+
+        assert load_model().get_config()["model_id"] == DEFAULT_MODEL_ID

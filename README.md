@@ -22,13 +22,40 @@
 
 ## 常用命令
 
+CLI 在 `agent/app/SecurityAgent` 目录下执行（本地直接调 Bedrock，无需部署）：
+
+```bash
+cd agent/app/SecurityAgent
+
+# 审查一个目录，产物写入 runs/<run_id>/（report.md / report.json / events.jsonl）
+uv run security-agent review ../../../eval/targets/shopapp
+
+# token 预算默认 230000，全量靶场偏紧时调高
+uv run security-agent review ../../../eval/targets/shopapp --token-limit 350000
+
+# 切换模型（缺省 global.anthropic.claude-sonnet-5-5，实际 id 逐 run 记录在 report.json）
+SECURITY_AGENT_MODEL_ID=global.anthropic.claude-haiku-5-5 uv run security-agent review ../../../eval/targets/shopapp
+
+# 评测闭环：复制靶场 → 跑 N 次 review → 逐次评分 → 汇总 metrics.json
+uv run security-agent eval
+uv run security-agent eval --consistency 3   # 三次运行，附一致性指标
+```
+
+单份报告跑分（仓库根目录执行，纯本地计算，不调模型）：
+
+```bash
+python3 eval/scripts/score.py --report agent/app/SecurityAgent/runs/<run_id>/report.json --labels eval/labels/shopapp/labels.json --target eval/targets/shopapp
+```
+
+AgentCore 托管方式（与 CLI 共享同一套 prompt / 工具 / 沙箱）：
+
 ```bash
 cd agent
-agentcore dev        # 本地运行
+agentcore dev        # 本地起 HTTP 服务，POST /invocations
 agentcore deploy     # 部署到 AgentCore Runtime
 ```
 
-评测见 `eval/README.md`。
+评测口径与靶场说明见 `eval/README.md`。
 
 ## 规则
 
